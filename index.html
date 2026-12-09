@@ -95,7 +95,7 @@ pre{background:var(--paper);border:1px solid var(--line);border-radius:12px;padd
     </div>
     <div>
       <h1>Central de Mapas</h1>
-      <p id="status"><span class="dot"></span>Atendimento automático · 7h às 17h</p>
+      <p id="status"><span class="dot"></span>Atendimento automático · 5h às 23h</p>
     </div>
     <button class="hbtn" id="abrirPainel" type="button" hidden>Solicitações (0)</button>
   </header>
@@ -122,7 +122,7 @@ pre{background:var(--paper);border:1px solid var(--line);border-radius:12px;padd
 
 <script>
 {
-const CFG = { API_URL: 'https://script.google.com/macros/s/AKfycbx4ksVhkBvQSUnBna3cLn6Up8Cb95G47dcXEDY4_Rel-T2eS2DOYx_UfcLHxuNw4hrtUQ/exec', HORA_INI: 7, HORA_FIM: 17 };
+const CFG = { API_URL: 'https://script.google.com/macros/s/AKfycbx4ksVhkBvQSUnBna3cLn6Up8Cb95G47dcXEDY4_Rel-T2eS2DOYx_UfcLHxuNw4hrtUQ/exec', HORA_INI: 5, HORA_FIM: 23 };
 const DEMO = /*__DEMO__*/null;
 const isDemo = !!DEMO;
 
@@ -249,7 +249,7 @@ function cartao(e, destaque){
   log.appendChild(d); rolar();
 }
 /* nas perguntas de código / mapa / data, número digitado é resposta, não atalho de opção */
-const ETAPAS_NUMERO = ['codigo','eqMot','eqAj1','eqAj2','corrMot','corrAj1','corrAj2','vsMot','vsAj1','vsAj2','faltaMapa','caixaMapa','corrMapa','vsMapa','vsData'];
+const ETAPAS_NUMERO = ['codigo','eqMot','eqAj1','eqAj2','corrMot','corrAj1','corrAj2','faltaMapa','caixaMapa','corrMapa','vsMapa'];
 function pedeNumero(){ return typeof S !== 'undefined' && S && ETAPAS_NUMERO.includes(S.etapa); }
 function mostrarOpcoes(lista){
   opcoes = lista;
@@ -287,13 +287,14 @@ function novo(){
   S = { etapa:'funcao', tentativas:0, eq:null, pessoa:null };
   R = { funcao:'', nomeDigitado:'', codigo:'', nome:'', identificado:'NÃO', equipeConfere:'', mapa:'', placa:'',
         motoristaEquipe:'', correcao:'', corrMotorista:'', corrAj1:'', corrAj2:'', tipo:'', faseMapa:'', emissao:'',
-        caixasSistema:'', caixas:'', alerta:'', eqMot:'', eqAj1:'', eqAj2:'', dataInformada:'', descricao:'', foraHorario:false };
+        caixasSistema:'', caixas:'', alerta:'', eqMot:'', eqAj1:'', eqAj2:'', dataInformada:'', descricao:'', foraHorario:false,
+        dataMapa:'', cidade:'' };
 }
 function agora(){ return new Date(); }
 function dentroHorario(d = agora()){ const h = d.getHours() + d.getMinutes()/60; return h >= CFG.HORA_INI && h < CFG.HORA_FIM; }
 function atualizaStatus(){
   const on = dentroHorario();
-  $('#status').innerHTML = `<span class="dot${on?'':' off'}"></span>` + (on ? 'Online · 7h às 17h' : 'Fora do horário · 7h às 17h');
+  $('#status').innerHTML = `<span class="dot${on?'':' off'}"></span>` + (on ? 'Online · 5h às 23h' : 'Fora do horário · 5h às 23h');
 }
 
 async function inicio(primeira){
@@ -301,7 +302,7 @@ async function inicio(primeira){
   if (primeira) await bot('Olá! 👋 Aqui é a <b>Central de Mapas</b>.\nVou te ajudar a registrar sua solicitação.', 300);
   if (!dentroHorario()){
     R.foraHorario = true;
-    await bot('⏰ Agora estamos <b>fora do horário</b> (7h às 17h). Pode registrar mesmo assim: a solicitação fica salva e é vista a partir das 7h.');
+    await bot('⏰ Agora estamos <b>fora do horário</b> (5h às 23h). Pode registrar mesmo assim: a solicitação fica salva e é vista a partir das 5h.');
   }
   await bot('Você é <b>motorista</b> ou <b>ajudante</b>?\nToque na opção 👇');
   mostrarOpcoes(['Motorista','Ajudante']);
@@ -345,13 +346,98 @@ function lerData(txt){
 }
 
 /* sugestões de um toque, a partir da equipe confirmada no Xadrez */
-function sugMot(){ return R.equipeConfere === 'SIM' && S.eq ? [S.eq.mot.n] : (R.eqMot ? [R.eqMot] : []); }
+function sugMot(){ return R.funcao === 'Motorista' && R.identificado === 'SIM' ? [R.nome] : []; }
 function sugAj(n){
-  const v = R.equipeConfere === 'SIM' && S.eq ? (n === 1 ? S.eq.a1.n : S.eq.a2.n) : (n === 1 ? R.eqAj1 : R.eqAj2);
-  return v ? [v, ...SEM] : SEM;
+  const eu = R.funcao === 'Ajudante' && R.identificado === 'SIM' && !(n === 2 && R.corrAj1 === R.nome);
+  return eu ? [R.nome, ...SEM] : SEM;
+}
+
+/* pede a equipe daquele mapa: motorista → ajudante 1 → ajudante 2 → confere */
+const souMot = () => R.funcao === 'Motorista' && R.identificado === 'SIM';
+const souAj = () => R.funcao === 'Ajudante' && R.identificado === 'SIM';
+const pOutroAj = 'Quem foi o <b>outro ajudante</b>? Qual é o <b>código da variável</b> dele?';
+
+/* equipe do mapa. Motorista: ele já é o motorista, pergunta só os 2 ajudantes.
+   Ajudante: ele já é um ajudante, pergunta o motorista e o outro ajudante.
+   Do 2º mapa em diante pergunta antes se foi a mesma equipe do mapa anterior. */
+async function pedirEquipeMapa(outra){
+  R.corrMotorista = R.corrAj1 = R.corrAj2 = '';
+  if (S.ultEquipe && !outra){
+    const u = S.ultEquipe;
+    S.etapa = 'mesmaEquipe';
+    await bot(`Foi a <b>mesma equipe</b> do mapa ${esc(u.mapa)}?\nMotorista: <b>${esc(u.mot || '—')}</b>\nAjudante 1: <b>${esc(u.aj1 || '—')}</b>\nAjudante 2: <b>${esc(u.aj2 || '—')}</b>`);
+    return mostrarOpcoes(['Sim, mesma equipe','Não, foi outra equipe']);
+  }
+  if (souMot()){
+    R.corrMotorista = R.nome;
+    S.etapa = 'corrAj1';
+    await bot(`Motorista: <b>${esc(R.nome)}</b> (você) ✅\n` + pAj(1));
+    return mostrarOpcoes(SEM);
+  }
+  S.etapa = 'corrMot';
+  await bot(pMot('Quem foi o motorista desse mapa? Qual é o'));
+  return mostrarOpcoes([NSEI]);
+}
+async function depoisDoMotorista(){
+  if (souAj()){
+    R.corrAj1 = R.nome;
+    S.etapa = 'corrAj2';   // pula direto para o "outro ajudante"
+    await bot(pOutroAj);
+    return mostrarOpcoes(SEM);
+  }
+  S.etapa = 'corrAj1';
+  await bot(pAj(1));
+  return mostrarOpcoes(SEM);
+}
+const textoEquipe = () => `Mapa ${R.mapa}: Motorista ${R.corrMotorista || '—'} | Aj.1 ${R.corrAj1 || '—'} | Aj.2 ${R.corrAj2 || '—'}`;
+/* equipe confirmada: o que vem depois depende do pedido */
+async function equipeConfirmada(){
+  if (R.tipo === TIPOS[0]) return finalizar();            // mapa faltando: registra direto
+  if (R.tipo === TIPOS[3]){
+    S.etapa = 'maisAlgo';
+    await bot('Quer registrar alguma solicitação sobre esse mapa?');
+    return mostrarOpcoes(['Sim, registrar','Não, era só isso']);
+  }
+  S.etapa = 'descricao';
+  await bot(R.tipo === TIPOS[2] ? 'Quer acrescentar alguma <b>observação</b>? (ex.: quem faltou, desde que horas)' : 'Quer acrescentar alguma <b>observação</b>?');
+  return mostrarOpcoes(['Sem observação']);
+}
+
+/* cartão do mapa: data, placa, cidade, motorista, prestação de contas e período */
+function cartaoMapa(r){
+  const tit = r.fase ? (FASES[norm(r.fase)] || [r.fase])[0] : '';
+  const sit = !r.sistema ? '<span class="tag wa">ainda não aparece no sistema</span>'
+    : r.pcFinanceira ? '✅ Prestação de contas financeira <b>concluída</b>'
+    : `⏳ ${esc(tit)}<br><span class="hl">Prestação de contas financeira <b>não concluída</b></span>`;
+  const mot = r.motNome ? esc(r.motNome) + (r.mot ? ' <em>· ' + esc(r.mot) + '</em>' : '') : '<em>—</em>';
+  const d = document.createElement('div'); d.className = 'ticket';
+  d.innerHTML = `<div class="top"><div><span>Mapa</span><br><strong>${esc(r.mapa)}</strong></div><div style="text-align:right"><span>Data</span><br><strong>${esc(r.data || '—')}</strong></div></div>
+  <dl><dt>Placa</dt><dd>${esc(r.placa || '—')}</dd><dt>Cidade</dt><dd>${esc(r.cidade || '—')}</dd><dt>Motorista</dt><dd>${mot}</dd><dt>Situação</dt><dd>${sit}</dd>${r.periodo ? `<dt>Período</dt><dd>${esc(r.periodo.inicio.slice(0,5))} a ${esc(r.periodo.fim.slice(0,5))} <em>· pagamento de ${esc(r.periodo.pagamento)}</em></dd>` : ''}</dl>`;
+  log.appendChild(d); rolar();
+}
+
+/* mapa de período que já fechou não aceita correção (período: dia 26 até dia 25) */
+async function foraDoPeriodo(r, etapaMapa){
+  if (!r || !r.ok || !r.periodo || r.periodo.aberto !== false) return false;
+  const a = r.periodoAtual || {};
+  S.voltaMapa = etapaMapa; S.etapa = 'foraPeriodo';
+  await bot(`⛔ Esse mapa é de <b>${esc(r.data)}</b>, do período <b>${esc(r.periodo.inicio)} a ${esc(r.periodo.fim)}</b>, que já fechou.\nAgora a correção só vale para mapas de <b>${esc(a.inicio || '')} a ${esc(a.fim || '')}</b>.`);
+  mostrarOpcoes(['Digitar outro mapa','Voltar ao menu']);
+  return true;
+}
+
+/* guarda quem é a pessoa e a equipe já confirmada, para os próximos pedidos não perguntarem de novo */
+const CAMPOS_PEDIDO = ['tipo','mapa','faseMapa','emissao','caixasSistema','caixas','alerta','corrMotorista','corrAj1','corrAj2','dataInformada','descricao','dataMapa','cidade','placa','correcao'];
+function guardarPessoa(){ if (!S.base) S.base = JSON.parse(JSON.stringify(R)); }
+function mesmaPessoa(){
+  R = JSON.parse(JSON.stringify(S.base));
+  CAMPOS_PEDIDO.forEach(k => R[k] = '');
+  R.mapa = S.base.mapa;  // mapa(s) da equipe, se tinha
+  R.foraHorario = !dentroHorario();
 }
 
 async function perguntarTipo(txt){
+  guardarPessoa();
   await bot(txt || 'Qual é a sua <b>solicitação</b>?');
   S.etapa = 'tipo';
   return mostrarOpcoes(TIPOS);
@@ -398,7 +484,7 @@ async function passo(txt, ops, forcar){
     if (r.motivo === 'nao_confere'){
       await bot('Seu nome e esse código não conferem no cadastro. Vou registrar com o que você me passou. 📝');
       R.nome = R.nomeDigitado; R.identificado = 'NÃO';
-      return pedirEquipe();
+      return perguntarTipo();
     }
     if (r.motivo === 'outra_funcao'){
       S.outra = r;
@@ -414,33 +500,20 @@ async function passo(txt, ops, forcar){
     await bot(`Também não achei o código <b>${esc(R.codigo)}</b>. Sem problema, vou registrar assim mesmo.`);
     if (!R.nomeDigitado) return semCadastro();
     R.nome = R.nomeDigitado; R.identificado = 'NÃO';
-    return pedirEquipe();
+    return perguntarTipo();
   }
   case 'confirmaOutra': {
     if (!norm(txt).startsWith('SIM')){ S.etapa = 'codigo'; return bot('Então confere o <b>código da sua variável</b> e manda de novo:'); }
     R.funcao = S.outra.funcao;
     const r = await api('pessoa', { funcao:R.funcao, codigo:R.codigo });
-    if (!r.ok){ R.nome = S.outra.nome; R.identificado = 'SIM'; return pedirEquipe(); }
+    if (!r.ok){ R.nome = S.outra.nome; R.identificado = 'SIM'; return perguntarTipo(); }
     S.pessoa = r; R.nome = r.nome;
     return passo('Sim, sou eu', null, 'confirma');
   }
   case 'confirma': {
     if (norm(txt).startsWith('SIM')){
       R.identificado = 'SIM';
-      const eqs = S.pessoa.equipes;
-      if (!eqs.length){
-        R.equipeConfere = 'NÃO';
-        return pedirEquipe('Não achei sua equipe na rotina. Me informa com quem você está.');
-      }
-      const f = S.pessoa.fonte, d = esc(S.pessoa.data || '');
-      const onde = f === 'ROTINA' ? `na ROTINA de ${d}` : (f === 'XADREZ' && !d) || f === 'EQUIPE FIXA' ? 'no Xadrez' : `no Xadrez de ${d}`;
-      await bot(eqs.length > 1 ? `Você aparece em <b>${eqs.length} mapas</b> ${onde}:` : `Sua equipe ${onde}:`);
-      eqs.forEach(e => cartao(e, R.funcao === 'Motorista' ? 'mot' : (e.a1.c === R.codigo ? 'a1' : 'a2')));
-      S.eq = eqs[0];
-      R.mapa = eqs.map(e => e.mapa).join(', '); R.placa = S.eq.placa; R.motoristaEquipe = S.eq.mot.n + ' (' + S.eq.mot.c + ')';
-      S.etapa = 'equipe';
-      await bot('Essa é a sua equipe <b>hoje</b>?');
-      return mostrarOpcoes(['Sim, é essa','Não, mudou']);
+      return perguntarTipo(`Certo, <b>${esc(R.nome.split(' ')[0])}</b>! ✅ Qual é a sua <b>solicitação</b>?`);
     }
     // não é a pessoa: pede o nome e o código de novo, e aí exige que os dois batam
     S.tentativas++;
@@ -457,7 +530,7 @@ async function passo(txt, ops, forcar){
   case 'nomeLivre': {
     if (toks(txt).length < 2) return bot('Me manda o <b>nome e sobrenome</b>, por favor.');
     R.nomeDigitado = R.nome = txt.trim();
-    return pedirEquipe('Obrigado! Agora me passa a sua equipe.');
+    return perguntarTipo('Obrigado! Qual é a sua <b>solicitação</b>?');
   }
   case 'equipe': {
     if (norm(txt).startsWith('SIM')){
@@ -510,99 +583,71 @@ async function passo(txt, ops, forcar){
   /* ----- 1. mapa faltando ----- */
   case 'faltaMapa': {
     const m = txt.replace(/\D/g,''); if (!mapaOk(m)) return bot('O número do mapa tem 6 dígitos. Ex.: <b>311522</b>');
-    await mostrarSituacao(m);
-    S.etapa = 'descricao';
-    await bot('Me conta o que está acontecendo com esse mapa. 👇');
-    return mostrarOpcoes(['Sem observação']);
+    const r = await mostrarSituacao(m, true);
+    if (await foraDoPeriodo(r, 'faltaMapa')) return;
+    R.descricao = '';
+    return pedirEquipeMapa();
   }
 
   /* ----- 2. caixa zerada ----- */
   case 'caixaMapa': {
     const m = txt.replace(/\D/g,''); if (!mapaOk(m)) return bot('O número do mapa tem 6 dígitos. Ex.: <b>311522</b>');
-    R.mapa = m;
-    const r = await api('mapa', { mapa:m });
-    if (!r.ok){
-      R.faseMapa = 'NÃO ENCONTRADO';
-      await bot(`Não encontrei o mapa <b>${esc(m)}</b> no sistema (03.11.20). Vou registrar para a sala de mapas verificar.`);
-    } else {
-      R.faseMapa = r.fase; R.emissao = r.emissao || '';
+    const r = await mostrarSituacao(m, false);
+    if (await foraDoPeriodo(r, 'caixaMapa')) return;
+    if (r.ok && r.sistema){
       if (!r.pcFinanceira){
-        const [tit] = FASES[norm(r.fase)] || [r.fase];
-        await bot(`📦 Mapa <b>${esc(m)}</b> ainda está em <b>${esc(tit)}</b>.\nAs caixas só ficam certas depois que o mapa fecha o <b>PC Financeira</b>. Vou registrar para a sala acompanhar.`);
+        await bot('📦 As caixas só ficam certas depois que o mapa fecha a <b>prestação de contas financeira</b>. Enquanto isso ele aparece <b>zerado</b> no app das variáveis. Vou registrar para a sala acompanhar.');
       } else if (r.caixas == null){
-        await bot(`📦 Mapa <b>${esc(m)}</b> já fechou o PC Financeira, mas não achei a quantidade de caixas. Vou registrar para a sala verificar.`);
+        await bot('📦 O mapa já fechou a prestação de contas financeira, mas não achei a quantidade de caixas. Vou registrar para a sala verificar.');
       } else {
         R.caixasSistema = fmtCx(r.caixas); R.caixas = r.caixasArred;
-        await bot(`📦 Mapa <b>${esc(m)}</b>${r.emissao ? ' · emissão ' + esc(r.emissao) : ''}\nFechado no financeiro ✅\nCaixas no sistema: ${esc(R.caixasSistema)}\nArredondado: <b>${esc(R.caixas)} caixas</b>`);
-      }
-      if (R.identificado === 'SIM' && S.pessoa && r.mot && !S.pessoa.equipes.some(e => e.mot.c === String(r.mot))){
-        R.alerta = 'Mapa não é da equipe do solicitante no Xadrez';
-        await bot('⚠️ Esse mapa não aparece na sua equipe de hoje no Xadrez. Vou anotar isso na solicitação.');
+        await bot(`📦 Caixas no sistema: ${esc(R.caixasSistema)}\nArredondado: <b>${esc(R.caixas)} caixas</b>`);
       }
     }
-    S.etapa = 'descricao';
-    await bot('Quer acrescentar alguma <b>observação</b>?');
-    return mostrarOpcoes(['Sem observação']);
+    return pedirEquipeMapa();
   }
 
   /* ----- 3. correção de equipe: mapa → motorista → ajudante 1 → ajudante 2 ----- */
   case 'corrMapa': {
     const m = txt.replace(/\D/g,''); if (!mapaOk(m)) return bot('O número do mapa tem 6 dígitos. Ex.: <b>311522</b>');
-    R.mapa = m;
-    const r = await api('mapa', { mapa:m });
-    R.faseMapa = r.ok ? r.fase : 'NÃO ENCONTRADO'; R.emissao = r.ok ? (r.emissao || '') : '';
-    if (!r.ok) await bot(`Não achei o mapa <b>${esc(m)}</b> no sistema, mas sigo com a correção. 📝`);
-    S.etapa = 'corrMot';
-    await bot(pMot());
-    return mostrarOpcoes([...sugMot(), NSEI]);
+    const r = await mostrarSituacao(m, false);
+    if (await foraDoPeriodo(r, 'corrMapa')) return;
+    return pedirEquipeMapa();
   }
-  case 'corrMot': { const v4 = await conferir(txt, 'Motorista'); if (v4 === null) return mostrarOpcoes(ops || [NSEI]); R.corrMotorista = v4; S.etapa = 'corrAj1'; await bot(pAj(1)); return mostrarOpcoes(sugAj(1)); }
-  case 'corrAj1': { const v5 = await conferir(txt, 'Ajudante'); if (v5 === null) return mostrarOpcoes(ops || [NSEI]); R.corrAj1 = v5; S.etapa = 'corrAj2'; await bot(pAj(2)); return mostrarOpcoes(sugAj(2)); }
+
+  /* ----- 4. ver situação: mapa → cartão → equipe ----- */
+  case 'vsMapa': {
+    const m = txt.replace(/\D/g,''); if (!mapaOk(m)) return bot('O número do mapa tem 6 dígitos. Ex.: <b>311522</b>');
+    await mostrarSituacao(m, true);
+    return pedirEquipeMapa();
+  }
+
+  case 'foraPeriodo': {
+    if (norm(txt).startsWith('DIGITAR')){ S.etapa = S.voltaMapa; return bot(pedirMapa); }
+    return perguntarTipo('Qual é a sua <b>solicitação</b>?');
+  }
+
+  /* ----- equipe do mapa (vale para todos os pedidos) ----- */
+  case 'mesmaEquipe': {
+    if (!norm(txt).startsWith('SIM')) return pedirEquipeMapa(true);
+    const u = S.ultEquipe;
+    R.corrMotorista = u.mot; R.corrAj1 = u.aj1; R.corrAj2 = u.aj2;
+    R.correcao = textoEquipe();
+    await bot('Anotado ✅ mesma equipe.', 250);
+    return equipeConfirmada();
+  }
+  case 'corrMot': { const v4 = await conferir(txt, 'Motorista'); if (v4 === null) return mostrarOpcoes(ops || [NSEI]); R.corrMotorista = v4; return depoisDoMotorista(); }
+  case 'corrAj1': { const v5 = await conferir(txt, 'Ajudante'); if (v5 === null) return mostrarOpcoes(ops || [NSEI]); R.corrAj1 = v5; S.etapa = 'corrAj2'; await bot(pAj(2)); return mostrarOpcoes(SEM); }
   case 'corrAj2': {
     const v6 = await conferir(txt, 'Ajudante'); if (v6 === null) return mostrarOpcoes(ops || [NSEI]); R.corrAj2 = v6;
-    R.correcao = (R.eqMot ? `Equipe informada: Motorista ${R.eqMot} | Aj.1 ${R.eqAj1 || '—'} | Aj.2 ${R.eqAj2 || '—'} || ` : '') + `Mapa ${R.mapa}: Motorista ${R.corrMotorista} | Aj.1 ${R.corrAj1 || '—'} | Aj.2 ${R.corrAj2 || '—'}`;
-    await bot(`Confere a correção:\n<b>Mapa ${esc(R.mapa)}</b>${R.emissao ? ' · emissão ' + esc(R.emissao) : ''}\nMotorista: <b>${esc(R.corrMotorista)}</b>\nAjudante 1: <b>${esc(R.corrAj1 || '—')}</b>\nAjudante 2: <b>${esc(R.corrAj2 || '—')}</b>`);
+    R.correcao = textoEquipe();
+    await bot(`Confere a equipe do mapa:\n<b>Mapa ${esc(R.mapa)}</b>${R.dataMapa ? ' · ' + esc(R.dataMapa) : ''}\nMotorista: <b>${esc(R.corrMotorista || '—')}</b>\nAjudante 1: <b>${esc(R.corrAj1 || '—')}</b>\nAjudante 2: <b>${esc(R.corrAj2 || '—')}</b>`);
     S.etapa = 'corrOk';
     return mostrarOpcoes(['Está certo','Refazer']);
   }
   case 'corrOk': {
-    if (norm(txt).startsWith('REF')){ S.etapa = 'corrMapa'; return bot('Vamos de novo. Qual é o <b>número do mapa</b>?'); }
-    S.etapa = 'descricao';
-    await bot('Quer acrescentar alguma <b>observação</b>? (ex.: quem faltou, desde que horas)');
-    return mostrarOpcoes(['Sem observação']);
-  }
-
-  /* ----- 4. ver situação: mapa, motorista, data, ajudante 1, ajudante 2 (todos obrigatórios) ----- */
-  case 'vsMapa': {
-    const m = txt.replace(/\D/g,''); if (!mapaOk(m)) return bot('O número do mapa tem 6 dígitos. Ex.: <b>311522</b>');
-    R.mapa = m; S.etapa = 'vsMot';
-    await bot(pMot());
-    return mostrarOpcoes([...sugMot(), NSEI]);
-  }
-  case 'vsMot': {
-    const v7 = await conferir(txt, 'Motorista'); if (v7 === null) return mostrarOpcoes(ops || [NSEI]); R.corrMotorista = v7; S.etapa = 'vsData';
-    await bot('Qual é a <b>data</b> do mapa? (ex.: 13/11)');
-    return mostrarOpcoes(['Hoje','Ontem']);
-  }
-  case 'vsData': {
-    const d = lerData(txt);
-    if (!d){ await bot('Não entendi a data. Manda assim: <b>13/11</b>'); return mostrarOpcoes(['Hoje','Ontem']); }
-    R.dataInformada = d; S.etapa = 'vsAj1';
-    await bot(pAj(1));
-    return mostrarOpcoes(sugAj(1));
-  }
-  case 'vsAj1': { const v8 = await conferir(txt, 'Ajudante'); if (v8 === null) return mostrarOpcoes(ops || [NSEI]); R.corrAj1 = v8; S.etapa = 'vsAj2'; await bot(pAj(2)); return mostrarOpcoes(sugAj(2)); }
-  case 'vsAj2': {
-    const v9 = await conferir(txt, 'Ajudante'); if (v9 === null) return mostrarOpcoes(ops || [NSEI]); R.corrAj2 = v9;
-    R.correcao = R.correcao || '';
-    const r = await mostrarSituacao(R.mapa);
-    if (r && r.ok && r.emissao && R.dataInformada && r.emissao !== R.dataInformada){
-      R.alerta = `Data informada ${R.dataInformada} ≠ emissão ${r.emissao}`;
-      await bot(`⚠️ Você informou <b>${esc(R.dataInformada)}</b>, mas no sistema a emissão desse mapa é <b>${esc(r.emissao)}</b>. Vou anotar.`);
-    }
-    S.etapa = 'maisAlgo';
-    await bot('Quer registrar alguma solicitação sobre esse mapa?');
-    return mostrarOpcoes(['Sim, registrar','Não, era só isso']);
+    if (norm(txt).startsWith('REF')) return pedirEquipeMapa(true);
+    return equipeConfirmada();
   }
   case 'maisAlgo': {
     if (norm(txt).startsWith('NAO')){ R.descricao = 'Só consulta'; return finalizar(); }
@@ -615,21 +660,41 @@ async function passo(txt, ops, forcar){
     return finalizar();
   }
   case 'fim': {
+    const t = norm(txt);
+    if (t.startsWith('OUTRO MAPA')){
+      mesmaPessoa(); R.tipo = TIPOS[0]; S.etapa = 'faltaMapa';
+      return bot('Qual é o <b>número do outro mapa</b> faltando?');
+    }
+    if (t.startsWith('OUTRA')){
+      mesmaPessoa();
+      return perguntarTipo('Qual é a <b>outra solicitação</b>?');
+    }
+    if (t.startsWith('NAO') || t.startsWith('ERA SO')){
+      S.etapa = 'tchau';
+      await bot('Obrigado! 👋 Se precisar de novo, é só chamar.');
+      return mostrarOpcoes(['Nova solicitação']);
+    }
+    return inicio(false);
+  }
+  case 'tchau': {
     return inicio(false);
   }
   }
 }
 
-async function mostrarSituacao(m){
+/* busca o mapa (Xadrez / matriz / 03.11.20) e mostra o cartão */
+async function mostrarSituacao(m, avisoZerado){
   const r = await api('mapa', { mapa:m });
   R.mapa = m;
   if (r.ok){
-    const [tit, sub] = FASES[norm(r.fase)] || [r.fase, ''];
-    R.faseMapa = r.fase; R.emissao = r.emissao || '';
-    await bot(`📦 Mapa <b>${esc(m)}</b>${r.emissao ? ' · emissão ' + esc(r.emissao) : ''}\nSituação: <b>${esc(tit)}</b>${sub ? '\n' + esc(sub) : ''}${r.quando ? '\nÚltima atualização: ' + esc(r.quando) : ''}`);
+    R.faseMapa = r.sistema ? r.fase : 'AINDA NÃO ESTÁ NO 03.11.20'; R.emissao = r.emissao || '';
+    R.dataMapa = r.data || ''; R.placa = r.placa || ''; R.cidade = r.cidade || '';
+    cartaoMapa(r);
+    await sleep(250);
+    if (avisoZerado && !r.pcFinanceira) await bot('⚠️ Enquanto a <b>prestação de contas financeira</b> não for concluída, esse mapa aparece <b>zerado</b> no app das variáveis.');
   } else {
     R.faseMapa = 'NÃO ENCONTRADO';
-    await bot(`Não encontrei o mapa <b>${esc(m)}</b> no sistema (03.11.20). Vou registrar para a sala de mapas verificar.`);
+    await bot(`Não encontrei o mapa <b>${esc(m)}</b> no Xadrez nem no sistema. Vou registrar para a sala de mapas verificar. 📝`);
   }
   return r;
 }
@@ -639,14 +704,21 @@ async function finalizar(){
   const reg = Object.assign({}, R, { data: d.toLocaleDateString('pt-BR'), hora: hhmm(d) });
   const r = await api('salvar', reg);
   if (!r.ok){ await bot('⚠️ Não consegui salvar agora. Tenta de novo em alguns minutos ou fala com a sala de mapas.'); S.etapa = 'fim'; return mostrarOpcoes(['Tentar de novo']); }
-  await bot(`✅ <b>Solicitação registrada!</b>\nProtocolo: <b>${esc(r.protocolo)}</b>\n\n${esc(R.nome)} · ${esc(R.funcao)} ${esc(R.codigo)}\n${esc(R.tipo || 'Correção de equipe no mapa')}${R.mapa ? '\nMapa ' + esc(R.mapa) : ''}${R.caixas !== '' ? '\nCaixas: ' + esc(R.caixas) : ''}\n\nA sala de mapas vai analisar. Guarda o protocolo, se precisar falar dela.`);
+  await bot(`✅ <b>Solicitação registrada!</b>\nProtocolo: <b>${esc(r.protocolo)}</b>\n\n${esc(R.nome)} · ${esc(R.funcao)} ${esc(R.codigo)}\n${esc(R.tipo || 'Correção de equipe no mapa')}${R.mapa ? '\nMapa ' + esc(R.mapa) + (R.dataMapa ? ' · ' + esc(R.dataMapa) : '') : ''}${R.caixas !== '' ? '\nCaixas: ' + esc(R.caixas) : ''}\n\nA sala de mapas vai analisar. Guarda o protocolo, se precisar falar dela.`);
+  // guarda a equipe: no próximo mapa o chat só pergunta se foi a mesma
+  if (R.corrMotorista || R.corrAj1 || R.corrAj2) S.ultEquipe = { mapa: R.mapa, mot: R.corrMotorista, aj1: R.corrAj1, aj2: R.corrAj2 };
   S.etapa = 'fim'; atualizaPainel();
-  mostrarOpcoes(['Nova solicitação']);
+  if (R.tipo === TIPOS[0]){
+    await bot('Tem <b>outro mapa faltando</b> ou outra solicitação?');
+    return mostrarOpcoes(['Outro mapa faltando','Outra solicitação','Não, era só isso']);
+  }
+  await bot('Tem mais alguma solicitação?');
+  mostrarOpcoes(['Outra solicitação','Não, era só isso']);
 }
 
 /* ---------- painel (só no modo teste) ---------- */
 function linhaResumo(x){
-  return `• ${x.hora} ${x.protocolo} | ${x.nome} (${x.funcao} ${x.codigo}) | ${x.tipo}${x.mapa ? ' | mapa ' + x.mapa : ''}${x.caixas !== '' && x.caixas != null ? ' | caixas ' + x.caixas + ' (sistema ' + x.caixasSistema + ')' : ''}${x.equipeConfere === 'NÃO' ? ' | CORREÇÃO: ' + (x.correcao||'') : ''}${x.alerta ? ' | ⚠ ' + x.alerta : ''}${x.descricao ? ' | "' + x.descricao + '"' : ''}`;
+  return `• ${x.hora} ${x.protocolo} | ${x.nome} (${x.funcao} ${x.codigo}) | ${x.tipo}${x.mapa ? ' | mapa ' + x.mapa : ''}${x.caixas !== '' && x.caixas != null ? ' | caixas ' + x.caixas + ' (sistema ' + x.caixasSistema + ')' : ''}${x.correcao ? ' | EQUIPE ' + x.correcao : ''}${x.alerta ? ' | ⚠ ' + x.alerta : ''}${x.descricao ? ' | "' + x.descricao + '"' : ''}`;
 }
 function atualizaPainel(){
   if (!isDemo) return;
@@ -656,7 +728,7 @@ function atualizaPainel(){
   $('#kpis').innerHTML = [[n,'solicitações'],[nc,'equipe não confere'],[ni,'não identificados'],[nm,'mapa não encontrado']]
     .map(([v,l]) => `<div class="kpi"><b>${v}</b><span>${l}</span></div>`).join('');
   $('#tabela').innerHTML = n ? `<table class="stack"><thead><tr><th>Protocolo</th><th>Hora</th><th>Solicitante</th><th>Pedido</th><th>Mapa</th><th>Equipe</th><th>Observação</th></tr></thead><tbody>${
-    memoria.slice().reverse().map(x => `<tr><td>${esc(x.protocolo)}</td><td>${esc(x.hora)}</td><td>${esc(x.nome)}<br><small>${esc(x.funcao)} · ${esc(x.codigo)} ${x.identificado==='SIM'?'<span class="tag ok">conferido</span>':'<span class="tag wa">não identificado</span>'}</small></td><td>${esc(x.tipo)}</td><td>${esc(x.mapa||'')}${x.faseMapa ? '<br><small>' + esc(x.faseMapa) + '</small>' : ''}${x.caixas !== '' && x.caixas != null ? '<br><b>' + esc(x.caixas) + ' cx</b> <small>(' + esc(x.caixasSistema) + ')</small>' : ''}${x.alerta ? '<br><span class="tag wa">' + esc(x.alerta) + '</span>' : ''}</td><td>${x.equipeConfere==='NÃO'?'<span class="tag no">não confere</span><br><small>'+esc(x.correcao)+'</small>':x.equipeConfere==='SIM'?'<span class="tag ok">ok</span>':''}</td><td>${esc(x.descricao)}</td></tr>`).join('')
+    memoria.slice().reverse().map(x => `<tr><td>${esc(x.protocolo)}</td><td>${esc(x.hora)}</td><td>${esc(x.nome)}<br><small>${esc(x.funcao)} · ${esc(x.codigo)} ${x.identificado==='SIM'?'<span class="tag ok">conferido</span>':'<span class="tag wa">não identificado</span>'}</small></td><td>${esc(x.tipo)}</td><td>${esc(x.mapa||'')}${x.faseMapa ? '<br><small>' + esc(x.faseMapa) + '</small>' : ''}${x.caixas !== '' && x.caixas != null ? '<br><b>' + esc(x.caixas) + ' cx</b> <small>(' + esc(x.caixasSistema) + ')</small>' : ''}${x.alerta ? '<br><span class="tag wa">' + esc(x.alerta) + '</span>' : ''}</td><td><small>${esc(x.correcao||'')}</small></td><td>${esc(x.descricao)}</td></tr>`).join('')
   }</tbody></table>` : '<div class="empty">Nenhuma solicitação ainda. Volta pro chat e faz um teste.</div>';
   const porTipo = {}; memoria.forEach(x => porTipo[x.tipo] = (porTipo[x.tipo]||0) + 1);
   $('#resumo').textContent = n ? `Central de Mapas — resumo de ${memoria[0].data}\n\n${n} solicitações · ${nc} com equipe que não confere · ${ni} sem identificação\n\nPor tipo:\n${Object.entries(porTipo).map(([k,v]) => '  ' + k + ': ' + v).join('\n')}\n\nDetalhe:\n${memoria.map(linhaResumo).join('\n')}` : 'Sem solicitações.';
