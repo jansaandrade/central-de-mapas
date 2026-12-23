@@ -249,7 +249,7 @@ function cartao(e, destaque){
   log.appendChild(d); rolar();
 }
 /* nas perguntas de código / mapa / data, número digitado é resposta, não atalho de opção */
-const ETAPAS_NUMERO = ['codigo','eqMot','eqAj1','eqAj2','corrMot','corrAj1','corrAj2','faltaMapa','caixaMapa','corrMapa','vsMapa'];
+const ETAPAS_NUMERO = ['codigo','eqMot','eqAj1','eqAj2','corrMot','corrAj1','corrAj2','faltaMapa','caixaMapa','corrMapa','vsMapa','naoFizMapa'];
 function pedeNumero(){ return typeof S !== 'undefined' && S && ETAPAS_NUMERO.includes(S.etapa); }
 function mostrarOpcoes(lista){
   opcoes = lista;
@@ -297,6 +297,12 @@ function atualizaStatus(){
   $('#status').innerHTML = `<span class="dot${on?'':' off'}"></span>` + (on ? 'Online · 5h às 23h' : 'Fora do horário · 5h às 23h');
 }
 
+/* link vindo da consulta da ROTINA: já traz o mapa, o assunto e, às vezes, a pessoa */
+let link = (() => {
+  const q = new URLSearchParams(location.search), mapa = (q.get('mapa') || '').replace(/\D/g,'');
+  return mapa.length === 6 ? { mapa, naoFiz: q.get('assunto') === 'naofiz', funcao: norm(q.get('funcao')), codigo: (q.get('codigo') || '').replace(/\D/g,'') } : null;
+})();
+
 async function inicio(primeira){
   novo();
   if (primeira) await bot('Olá! 👋 Aqui é a <b>Central de Mapas</b>.\nVou te ajudar a registrar sua solicitação.', 300);
@@ -304,11 +310,16 @@ async function inicio(primeira){
     R.foraHorario = true;
     await bot('⏰ Agora estamos <b>fora do horário</b> (5h às 23h). Pode registrar mesmo assim: a solicitação fica salva e é vista a partir das 5h.');
   }
+  if (link) await bot(link.naoFiz ? `Você quer avisar que <b>não fez</b> o mapa <b>${esc(link.mapa)}</b>. Primeiro, me diz quem é você.` : `Vamos ver o mapa <b>${esc(link.mapa)}</b>. Primeiro, me diz quem é você.`);
+  if (link && link.codigo && /^(MOT|AJU)/.test(link.funcao)){
+    R.funcao = link.funcao.startsWith('MOT') ? 'Motorista' : 'Ajudante'; S.etapa = 'codigo';
+    return passo(link.codigo);
+  }
   await bot('Você é <b>motorista</b> ou <b>ajudante</b>?\nToque na opção 👇');
   mostrarOpcoes(['Motorista','Ajudante']);
 }
 
-const TIPOS = ['Mapa faltando / não apareceu','Caixa zerada no mapa','Correção de equipe no mapa','Ver situação de um mapa','Outro assunto'];
+const TIPOS = ['Mapa faltando / não apareceu','Caixa zerada no mapa','Correção de equipe no mapa','Ver situação de um mapa','Mapa que eu não fiz','Outro assunto'];
 const NSEI = 'Não sei';
 const SEM = ['Não tinha ajudante', NSEI];
 const fmtCx = v => String(v).replace('.', ',');
@@ -438,6 +449,11 @@ function mesmaPessoa(){
 
 async function perguntarTipo(txt){
   guardarPessoa();
+  if (link){ // já sabe o assunto e o mapa: não pergunta de novo
+    const l = link; link = null;
+    R.tipo = l.naoFiz ? TIPOS[4] : TIPOS[2]; S.etapa = l.naoFiz ? 'naoFizMapa' : 'corrMapa';
+    return passo(l.mapa);
+  }
   await bot(txt || 'Qual é a sua <b>solicitação</b>?');
   S.etapa = 'tipo';
   return mostrarOpcoes(TIPOS);
@@ -576,6 +592,7 @@ async function passo(txt, ops, forcar){
     if (t === TIPOS[1]){ S.etapa = 'caixaMapa'; await bot('Qual é o <b>número do mapa</b> que está com a caixa zerada?'); if (S.eq) mostrarOpcoes([S.eq.mapa]); return; }
     if (t === TIPOS[2]){ S.etapa = 'corrMapa'; await bot('Vamos corrigir. Qual é o <b>número do mapa</b>?'); if (S.eq) mostrarOpcoes([S.eq.mapa]); return; }
     if (t === TIPOS[3]){ S.etapa = 'vsMapa'; return bot(pedirMapa); }
+    if (t === TIPOS[4]){ S.etapa = 'naoFizMapa'; return bot('Qual é o <b>número do mapa</b> que você <b>não fez</b>?'); }
     S.etapa = 'descricao';
     return bot('Pode escrever o que você precisa. 👇');
   }
@@ -620,6 +637,25 @@ async function passo(txt, ops, forcar){
     const m = txt.replace(/\D/g,''); if (!mapaOk(m)) return bot('O número do mapa tem 6 dígitos. Ex.: <b>311522</b>');
     await mostrarSituacao(m, true);
     return pedirEquipeMapa();
+  }
+
+  /* ----- 5. mapa que eu não fiz: mapa → confirma → observação ----- */
+  case 'naoFizMapa': {
+    const m = txt.replace(/\D/g,''); if (!mapaOk(m)) return bot('O número do mapa tem 6 dígitos. Ex.: <b>311522</b>');
+    const r = await mostrarSituacao(m, false);
+    if (await foraDoPeriodo(r, 'naoFizMapa')) return;
+    S.etapa = 'naoFizOk';
+    await bot(`<b>${esc(R.nome)}</b>, você confirma que <b>não fez</b> o mapa <b>${esc(m)}</b>${R.dataMapa ? ' de ' + esc(R.dataMapa) : ''}?\nO seu nome vai ser retirado depois da conferência.`);
+    return mostrarOpcoes(['Confirmo, não fiz','Digitar outro mapa','Voltar ao menu']);
+  }
+  case 'naoFizOk': {
+    const t = norm(txt);
+    if (t.startsWith('DIGITAR')){ S.etapa = 'naoFizMapa'; return bot(pedirMapa); }
+    if (!t.startsWith('CONFIRMO') && !t.startsWith('SIM')) return perguntarTipo('Qual é a sua <b>solicitação</b>?');
+    R.correcao = `Mapa ${R.mapa}: ${R.nome} diz que NÃO FEZ este mapa`;
+    S.etapa = 'descricao';
+    await bot('Sabe <b>quem foi no seu lugar</b> ou quer deixar alguma observação?');
+    return mostrarOpcoes(['Sem observação']);
   }
 
   case 'foraPeriodo': {
