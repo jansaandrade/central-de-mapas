@@ -249,7 +249,7 @@ function cartao(e, destaque){
   log.appendChild(d); rolar();
 }
 /* nas perguntas de código / mapa / data, número digitado é resposta, não atalho de opção */
-const ETAPAS_NUMERO = ['codigo','eqMot','eqAj1','eqAj2','corrMot','corrAj1','corrAj2','faltaMapa','caixaMapa','corrMapa','vsMapa','naoFizMapa'];
+const ETAPAS_NUMERO = ['codigo','eqMot','eqAj1','eqAj2','corrMot','corrAj1','corrAj2','mot2','faltaMapa','caixaMapa','corrMapa','vsMapa','naoFizMapa'];
 function pedeNumero(){ return typeof S !== 'undefined' && S && ETAPAS_NUMERO.includes(S.etapa); }
 function mostrarOpcoes(lista){
   opcoes = lista;
@@ -315,7 +315,7 @@ async function inicio(primeira){
     R.funcao = link.funcao.startsWith('MOT') ? 'Motorista' : 'Ajudante'; S.etapa = 'codigo';
     return passo(link.codigo);
   }
-  await bot('Você é <b>motorista</b> ou <b>ajudante</b>?\nToque na opção 👇');
+  await bot('Você é <b>motorista</b> ou <b>ajudante</b>?\nMotorista que foi de ajudante: toque em <b>Motorista</b> 👇');
   mostrarOpcoes(['Motorista','Ajudante']);
 }
 
@@ -371,36 +371,88 @@ const pOutroAj = 'Quem foi o <b>outro ajudante</b>? Qual é o <b>código da vari
 /* equipe do mapa. Motorista: ele já é o motorista, pergunta só os 2 ajudantes.
    Ajudante: ele já é um ajudante, pergunta o motorista e o outro ajudante.
    Do 2º mapa em diante pergunta antes se foi a mesma equipe do mapa anterior. */
+/* motorista que foi de ajudante entra como Motorista 2: vai na vaga de um ajudante, com esta marca, que a ROTINA reconhece */
+const MOT2 = ' (MOTORISTA 2)';
+const ehMot2 = v => String(v || '').endsWith(MOT2);
+const semMot2 = v => String(v || '').replace(MOT2, '');
+const FOI_MOT = 'Foi um motorista';
+const FUI = ['Fui o motorista','Fui de ajudante'];
+const opAj = () => [...(ehMot2(R.corrAj1) ? [] : [FOI_MOT]), ...SEM];
+function partesEquipe(mot, aj1, aj2){
+  const m2 = [aj1, aj2].find(ehMot2), l = [['Motorista', mot]];
+  if (m2) l.push(['Motorista 2', semMot2(m2)], ['Ajudante', ehMot2(aj1) ? aj2 : aj1]);
+  else l.push(['Ajudante 1', aj1], ['Ajudante 2', aj2]);
+  return l;
+}
+const mostraEquipe = (mot, aj1, aj2) => partesEquipe(mot, aj1, aj2).map(([t, n]) => `${t}: <b>${esc(n || '—')}</b>`).join('\n');
+
+/* resposta da pergunta do ajudante: vale ajudante ou motorista que foi de ajudante */
+async function lerAjudante(txt, ops){
+  const vaga = S.etapa, so = txt.trim(), t = norm(txt), livre = t === norm(SEM[0]) || t === 'NAO SEI';
+  if (t === norm(FOI_MOT) && !ehMot2(R.corrAj1)){
+    S.vagaMot2 = vaga; S.etapa = 'mot2';
+    await bot('Certo, ele vai ficar como <b>Motorista 2</b>.\nQual é o <b>código da variável</b> desse motorista?\n(se não souber o código, pode mandar o nome)');
+    return mostrarOpcoes(['Voltar']);
+  }
+  if (!livre && !ehMot2(R.corrAj1)){
+    const a = await api('nome', { funcao:'Ajudante', q: so });
+    const m = a && a.ok ? null : await api('nome', { funcao:'Motorista', q: so });
+    if (m && m.ok && m.n !== R.corrMotorista){
+      S.vagaMot2 = vaga; S.mot2 = m.n; S.etapa = 'mot2Ok';
+      await bot(`<b>${esc(m.n)}</b> · código ${esc(m.c)} é <b>motorista</b>. Ele foi de ajudante nesse mapa?\nSe foi, vai ficar como <b>Motorista 2</b>.`);
+      return mostrarOpcoes(['Sim, foi de ajudante','Não, digitar de novo']);
+    }
+  }
+  const v = await conferir(txt, 'Ajudante');
+  if (v === null) return mostrarOpcoes(ops || [NSEI]);
+  return guardarAj(vaga, v);
+}
+async function guardarAj(vaga, v){
+  R[vaga] = v;
+  if (vaga === 'corrAj2') return conferirEquipeMapa();
+  S.etapa = 'corrAj2';
+  await bot(ehMot2(v) ? pOutroAj : pAj(2));
+  return mostrarOpcoes(opAj());
+}
+async function perguntarVaga(vaga){
+  S.etapa = vaga;
+  await bot(vaga === 'corrAj1' ? pAj(1) : R.corrAj1 && (souAj() || ehMot2(R.corrAj1)) ? pOutroAj : pAj(2));
+  return mostrarOpcoes(opAj());
+}
+async function conferirEquipeMapa(){
+  R.correcao = textoEquipe();
+  await bot(`Confere a equipe do mapa:\n<b>Mapa ${esc(R.mapa)}</b>${R.dataMapa ? ' · ' + esc(R.dataMapa) : ''}\n${mostraEquipe(R.corrMotorista, R.corrAj1, R.corrAj2)}`);
+  S.etapa = 'corrOk';
+  return mostrarOpcoes(['Está certo','Refazer']);
+}
+
 async function pedirEquipeMapa(outra){
-  R.corrMotorista = R.corrAj1 = R.corrAj2 = '';
+  R.corrMotorista = R.corrAj1 = R.corrAj2 = ''; S.fuiMot2 = false;
   if (S.ultEquipe && !outra){
     const u = S.ultEquipe;
     S.etapa = 'mesmaEquipe';
-    await bot(`Foi a <b>mesma equipe</b> do mapa ${esc(u.mapa)}?\nMotorista: <b>${esc(u.mot || '—')}</b>\nAjudante 1: <b>${esc(u.aj1 || '—')}</b>\nAjudante 2: <b>${esc(u.aj2 || '—')}</b>`);
+    await bot(`Foi a <b>mesma equipe</b> do mapa ${esc(u.mapa)}?\n${mostraEquipe(u.mot, u.aj1, u.aj2)}`);
     return mostrarOpcoes(['Sim, mesma equipe','Não, foi outra equipe']);
   }
   if (souMot()){
-    R.corrMotorista = R.nome;
-    S.etapa = 'corrAj1';
-    await bot(`Motorista: <b>${esc(R.nome)}</b> (você) ✅\n` + pAj(1));
-    return mostrarOpcoes(SEM);
+    S.etapa = 'fuiComo';
+    await bot('Nesse mapa você foi o <b>motorista</b> ou foi de <b>ajudante</b>?');
+    return mostrarOpcoes(FUI);
   }
   S.etapa = 'corrMot';
   await bot(pMot('Quem foi o motorista desse mapa? Qual é o'));
   return mostrarOpcoes([NSEI]);
 }
 async function depoisDoMotorista(){
-  if (souAj()){
-    R.corrAj1 = R.nome;
+  if (souAj() || S.fuiMot2){
+    R.corrAj1 = R.nome + (S.fuiMot2 ? MOT2 : '');
     S.etapa = 'corrAj2';   // pula direto para o "outro ajudante"
     await bot(pOutroAj);
-    return mostrarOpcoes(SEM);
+    return mostrarOpcoes(opAj());
   }
-  S.etapa = 'corrAj1';
-  await bot(pAj(1));
-  return mostrarOpcoes(SEM);
+  return perguntarVaga('corrAj1');
 }
-const textoEquipe = () => `Mapa ${R.mapa}: Motorista ${R.corrMotorista || '—'} | Aj.1 ${R.corrAj1 || '—'} | Aj.2 ${R.corrAj2 || '—'}`;
+const textoEquipe = () => `Mapa ${R.mapa}: ` + partesEquipe(R.corrMotorista, R.corrAj1, R.corrAj2).map(([t, n]) => `${t.replace('Ajudante ', 'Aj.')} ${n || '—'}`).join(' | ');
 /* equipe confirmada: o que vem depois depende do pedido */
 async function equipeConfirmada(){
   if (R.tipo === TIPOS[0]) return finalizar();            // mapa faltando: registra direto
@@ -519,6 +571,7 @@ async function passo(txt, ops, forcar){
     return perguntarTipo();
   }
   case 'confirmaOutra': {
+    if (!norm(txt).startsWith('SIM') && S.viuOutra) return passo(txt, null, 'confirma');
     if (!norm(txt).startsWith('SIM')){ S.etapa = 'codigo'; return bot('Então confere o <b>código da sua variável</b> e manda de novo:'); }
     R.funcao = S.outra.funcao;
     const r = await api('pessoa', { funcao:R.funcao, codigo:R.codigo });
@@ -530,6 +583,16 @@ async function passo(txt, ops, forcar){
     if (norm(txt).startsWith('SIM')){
       R.identificado = 'SIM';
       return perguntarTipo(`Certo, <b>${esc(R.nome.split(' ')[0])}</b>! ✅ Qual é a sua <b>solicitação</b>?`);
+    }
+    // o mesmo código pode ser de um motorista e de um ajudante: mostra o outro antes de pedir o nome
+    if (!S.viuOutra){
+      S.viuOutra = true;
+      const f = R.funcao === 'Motorista' ? 'Ajudante' : 'Motorista', o = await api('nome', { funcao:f, q:R.codigo });
+      if (o && o.ok && o.n !== R.nome){
+        S.outra = { funcao:f, nome:o.n }; S.etapa = 'confirmaOutra';
+        await bot(`O código <b>${esc(R.codigo)}</b> também é do <b>${f.toLowerCase()}</b> <b>${esc(o.n)}</b>. É você?`);
+        return mostrarOpcoes(['Sim, sou eu','Não sou eu']);
+      }
     }
     // não é a pessoa: pede o nome e o código de novo, e aí exige que os dois batam
     S.tentativas++;
@@ -672,15 +735,36 @@ async function passo(txt, ops, forcar){
     await bot('Anotado ✅ mesma equipe.', 250);
     return equipeConfirmada();
   }
-  case 'corrMot': { const v4 = await conferir(txt, 'Motorista'); if (v4 === null) return mostrarOpcoes(ops || [NSEI]); R.corrMotorista = v4; return depoisDoMotorista(); }
-  case 'corrAj1': { const v5 = await conferir(txt, 'Ajudante'); if (v5 === null) return mostrarOpcoes(ops || [NSEI]); R.corrAj1 = v5; S.etapa = 'corrAj2'; await bot(pAj(2)); return mostrarOpcoes(SEM); }
-  case 'corrAj2': {
-    const v6 = await conferir(txt, 'Ajudante'); if (v6 === null) return mostrarOpcoes(ops || [NSEI]); R.corrAj2 = v6;
-    R.correcao = textoEquipe();
-    await bot(`Confere a equipe do mapa:\n<b>Mapa ${esc(R.mapa)}</b>${R.dataMapa ? ' · ' + esc(R.dataMapa) : ''}\nMotorista: <b>${esc(R.corrMotorista || '—')}</b>\nAjudante 1: <b>${esc(R.corrAj1 || '—')}</b>\nAjudante 2: <b>${esc(R.corrAj2 || '—')}</b>`);
-    S.etapa = 'corrOk';
-    return mostrarOpcoes(['Está certo','Refazer']);
+  case 'fuiComo': {
+    const t = norm(txt);
+    if (/AJUD|MOTORISTA 2/.test(t)){
+      S.fuiMot2 = true; S.etapa = 'corrMot';
+      await bot(`Certo! Você vai ficar como <b>Motorista 2</b>. ✅\n` + pMot('Quem dirigiu nesse mapa? Qual é o'));
+      return mostrarOpcoes([NSEI]);
+    }
+    if (!/MOTORISTA|DIRIG/.test(t)){ await bot('Toque em uma das opções:'); return mostrarOpcoes(FUI); }
+    R.corrMotorista = R.nome;
+    await bot(`Motorista: <b>${esc(R.nome)}</b> (você) ✅`, 250);
+    return perguntarVaga('corrAj1');
   }
+  case 'corrMot': {
+    const v4 = await conferir(txt, 'Motorista'); if (v4 === null) return mostrarOpcoes(ops || [NSEI]);
+    if (S.fuiMot2 && v4 === R.nome){ await bot('Esse é você, que foi de ajudante. Me diz <b>quem dirigiu</b>, ou toque em <b>Não sei</b>.'); return mostrarOpcoes([NSEI]); }
+    R.corrMotorista = v4; return depoisDoMotorista();
+  }
+  case 'corrAj1': return lerAjudante(txt, ops);
+  case 'mot2': {
+    if (norm(txt) === 'VOLTAR') return perguntarVaga(S.vagaMot2);
+    const m = await conferir(txt, 'Motorista');
+    if (!m || m === 'NÃO SABE') return mostrarOpcoes(['Voltar']);
+    if (m === R.corrMotorista){ await bot('Esse já é o motorista do mapa. Me diz o motorista que foi de <b>ajudante</b>.'); return mostrarOpcoes(['Voltar']); }
+    return guardarAj(S.vagaMot2, m + MOT2);
+  }
+  case 'mot2Ok': {
+    if (!norm(txt).startsWith('SIM')) return perguntarVaga(S.vagaMot2);
+    return guardarAj(S.vagaMot2, S.mot2 + MOT2);
+  }
+  case 'corrAj2': return lerAjudante(txt, ops);
   case 'corrOk': {
     if (norm(txt).startsWith('REF')) return pedirEquipeMapa(true);
     return equipeConfirmada();
