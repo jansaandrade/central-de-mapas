@@ -122,7 +122,7 @@ pre{background:var(--paper);border:1px solid var(--line);border-radius:12px;padd
 
 <script>
 {
-const CFG = { API_URL: 'https://script.google.com/macros/s/AKfycbx4ksVhkBvQSUnBna3cLn6Up8Cb95G47dcXEDY4_Rel-T2eS2DOYx_UfcLHxuNw4hrtUQ/exec', HORA_INI: 5, HORA_FIM: 23 };
+const CFG = { API_URL: 'https://script.google.com/macros/s/AKfycbx4ksVhkBvQSUnBna3cLn6Up8Cb95G47dcXEDY4_Rel-T2eS2DOYx_UfcLHxuNw4hrtUQ/exec', ROTINA_URL: 'https://script.google.com/macros/s/AKfycbxmvqLPJRxiLp9gOWBMpe3pFWVg5VYQ9bPrc92ZjaoUJC3zoCHcEQO0JYKzJeJK9jKq/exec', HORA_INI: 5, HORA_FIM: 23 };
 const DEMO = /*__DEMO__*/null;
 const isDemo = !!DEMO;
 
@@ -479,12 +479,40 @@ function cartaoMapa(r){
   log.appendChild(d); rolar();
 }
 
-/* mapa de período que já fechou não aceita correção (período: dia 26 até dia 25) */
+/* até que dia cada período aceita correção: o Administrador muda no site da ROTINA (Alterar prazo). Sem resposta, vale o dia 28 */
+let prazoLido = null, prazoEm = 0;
+function lerPrazo(){
+  if (isDemo) return Promise.resolve({});
+  if (prazoLido && Date.now() - prazoEm < 3e5) return prazoLido;
+  prazoEm = Date.now();
+  prazoLido = Promise.race([sleep(8000).then(() => null), fetch(CFG.ROTINA_URL, { method:'POST', body: JSON.stringify({ acao:'prazoCorrecao', dados:{} }) }).then(r => r.json())])
+    .catch(() => null).then(j => { if (j && j.ok) return j.dados; prazoLido = null; return {}; });
+  return prazoLido;
+}
+const p2 = n => String(n).padStart(2,'0');
+function periodoAceita(comp, c, hoje){
+  if ((c.fechadas || []).includes(comp)) return false;
+  return (c.reabertas || []).includes(comp) || hoje <= ((c.prazos || {})[comp] || comp + '-' + p2(c.diaPrazo || 28));
+}
+
+/* mapa de período que já passou do prazo não aceita correção (período: dia 26 até dia 25) */
 async function foraDoPeriodo(r, etapaMapa){
-  if (!r || !r.ok || !r.periodo || r.periodo.aberto !== false) return false;
-  const a = r.periodoAtual || {};
+  const f = r && r.ok && r.periodo && String(r.periodo.fim).split('/');
+  if (!f || f.length !== 3) return false;
+  const c = await lerPrazo(), d = agora(), hoje = c.hoje || d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate());
+  if (periodoAceita(f[2] + '-' + f[1], c, hoje)) return false;
+  // períodos que ainda aceitam correção: o de hoje e os anteriores dentro do prazo
+  const ini = c.diaInicio || 26, abertos = [];
+  let [ano, mes, dia] = hoje.split('-').map(Number);
+  if (dia >= ini && ++mes > 12){ mes = 1; ano++; }
+  for (let i = 0; i < 3; i++){
+    const ma = mes > 1 ? mes - 1 : 12, aa = mes > 1 ? ano : ano - 1;
+    if (periodoAceita(ano + '-' + p2(mes), c, hoje)) abertos.push('<b>' + [p2(ini), p2(ma), aa].join('/') + ' a ' + [p2(ini - 1), p2(mes), ano].join('/') + '</b>');
+    mes = ma; ano = aa;
+  }
   S.voltaMapa = etapaMapa; S.etapa = 'foraPeriodo';
-  await bot(`⛔ Esse mapa é de <b>${esc(r.data)}</b>, do período <b>${esc(r.periodo.inicio)} a ${esc(r.periodo.fim)}</b>, que já fechou.\nAgora a correção só vale para mapas de <b>${esc(a.inicio || '')} a ${esc(a.fim || '')}</b>.`);
+  await bot('⛔ Esse mapa é de <b>' + esc(r.data) + '</b>, do período <b>' + esc(r.periodo.inicio) + ' a ' + esc(r.periodo.fim) + '</b>, que já fechou para correção.' +
+    (abertos.length ? '\nAgora a correção vale para mapas de ' + abertos.join(' e de ') + '.' : ''));
   mostrarOpcoes(['Digitar outro mapa','Voltar ao menu']);
   return true;
 }
@@ -804,6 +832,7 @@ async function passo(txt, ops, forcar){
 
 /* busca o mapa (Xadrez / matriz / 03.11.20) e mostra o cartão */
 async function mostrarSituacao(m, avisoZerado){
+  lerPrazo();
   const r = await api('mapa', { mapa:m });
   R.mapa = m;
   if (r.ok){
